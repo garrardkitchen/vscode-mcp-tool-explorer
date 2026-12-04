@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Server } from "@modelcontextprotocol/server";
 import { materializeIcon } from "../src/mcp/icons.js";
-import { callServerTool, listServerTools } from "../src/mcp/session.js";
+import { callServerTool, listServerInventory, listServerTools, readServerSkill } from "../src/mcp/session.js";
 import type { ResolvedServer } from "../src/types.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -61,6 +61,44 @@ test("lists a tool from a server that only speaks specification 2026-07-28", { t
   }));
 
   assert.deepEqual(tools.map((tool) => tool.name), ["ping"]);
+});
+
+test("lists a skill when the server declares the skills extension", { timeout: 20_000 }, async () => {
+  const listed = await listServerInventory(server({
+    command: process.execPath,
+    args: [path.join(here, "skills-fixture.mjs")],
+    cwd: path.resolve(here, ".."),
+  }));
+
+  assert.deepEqual(listed.tools.map((tool) => tool.name), ["ping"]);
+  assert.equal(listed.skillsNote, undefined);
+  assert.equal(listed.skills.length, 1);
+  assert.equal(listed.skills[0]?.name, "review");
+  assert.equal(listed.skills[0]?.description, "Review a change.");
+  assert.equal(listed.skills[0]?.dynamic, false);
+  assert.equal(listed.skills[0]?.fileCount, 1);
+  assert.match(listed.skills[0]?.uri ?? "", /SKILL\.md$/);
+});
+
+test("reads a skill file only when that skill is opened", { timeout: 20_000 }, async () => {
+  const listed = await listServerInventory(server({
+    command: process.execPath,
+    args: [path.join(here, "skills-fixture.mjs")],
+    cwd: path.resolve(here, ".."),
+  }));
+  const uri = listed.skills[0]?.uri;
+  assert.ok(uri);
+
+  const skill = await readServerSkill(server({
+    command: process.execPath,
+    args: [path.join(here, "skills-fixture.mjs")],
+    cwd: path.resolve(here, ".."),
+  }), uri);
+
+  assert.equal(skill.name, "review");
+  assert.match(skill.body, /Read the diff/);
+  assert.equal(skill.files.length, 1);
+  assert.equal(skill.files[0]?.uri, uri);
 });
 
 test("calls a stdio tool with the entered arguments", { timeout: 20_000 }, async () => {

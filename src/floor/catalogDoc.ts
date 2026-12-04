@@ -1,5 +1,5 @@
 import { schemaFields } from "../schema/fields.js";
-import type { SchemaField } from "../types.js";
+import type { SchemaField, SkillDocument } from "../types.js";
 
 export interface CatalogToolDoc {
   name: string;
@@ -16,6 +16,16 @@ export interface CatalogServerDoc {
   /** Why this server has no tool sections. */
   note?: string;
   tools: readonly CatalogToolDoc[];
+  /** Skills from the same list. Their files are not included. */
+  skills?: readonly CatalogSkillDoc[];
+}
+
+export interface CatalogSkillDoc {
+  name: string;
+  description: string;
+  uri: string;
+  fileCount?: number;
+  dynamic: boolean;
 }
 
 interface ContentsRow {
@@ -45,18 +55,66 @@ export function toolsMarkdown(servers: readonly CatalogServerDoc[]): string {
       parts.push(oneLine(server.note), "");
       continue;
     }
-    if (server.tools.length === 0) {
+    const skills = server.skills ?? [];
+    if (server.tools.length === 0 && skills.length === 0) {
       parts.push("This server reported no tools.", "");
       continue;
     }
     for (const tool of server.tools) {
       parts.push(...toolSection(tool, slugs, contents));
     }
+    if (skills.length > 0) {
+      parts.push("#### Skills", "");
+      slugs.add("Skills");
+      for (const skill of skills) {
+        parts.push(`- **${oneLine(skill.name)}** — ${oneLine(skill.description)} \`${codeSpan(skill.uri)}\`. ${skillFileLabel(skill)}`);
+      }
+      parts.push("");
+    }
   }
   if (contents.length > 0) {
     parts.splice(2, 0, contentsTable(contents), "");
   }
   return `${parts.join("\n").replace(/\n{3,}/g, "\n\n").trim()}\n`;
+}
+
+/** Markdown for one skill after its SKILL.md has been checked. */
+export function skillMarkdown(skill: SkillDocument): string {
+  const lines = [
+    `# ${oneLine(skill.name)}`,
+    "",
+    oneLine(skill.description),
+    "",
+    `\`${codeSpan(skill.uri)}\``,
+    "",
+    "## Instructions",
+    "",
+    skill.body.trim().length > 0 ? skill.body.trim() : "This skill has no instructions.",
+    "",
+    "## Files",
+    "",
+  ];
+  if (skill.dynamic) {
+    lines.push("This skill does not publish a file list.", "");
+  } else if (skill.files.length === 0) {
+    lines.push("This skill lists no files.", "");
+  } else {
+    for (const file of skill.files) {
+      lines.push(`- \`${codeSpan(file.uri)}\` · ${file.size} bytes`);
+    }
+    lines.push("");
+  }
+  return `${lines.join("\n").trim()}\n`;
+}
+
+function skillFileLabel(skill: CatalogSkillDoc): string {
+  if (skill.dynamic) {
+    return "Generated files.";
+  }
+  if (skill.fileCount === 1) {
+    return "1 file.";
+  }
+  return `${skill.fileCount ?? 0} files.`;
 }
 
 function contentsTable(rows: readonly ContentsRow[]): string {

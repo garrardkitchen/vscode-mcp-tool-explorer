@@ -5,10 +5,10 @@ import type { IconTheme, ServerCatalog } from "../catalog.js";
 import { ENVIRONMENT_CUSTOM_MAX, EnvironmentNameStore, environmentNameError, type EnvironmentOption } from "../floor/environmentNames.js";
 import { EnvironmentStore } from "../floor/environmentStore.js";
 import { FavouriteStore } from "../floor/favourites.js";
-import { type CatalogServerDoc, type CatalogToolDoc, toolsMarkdown } from "../floor/catalogDoc.js";
-import { buildFloorView, serverIdsToLoad, sortListedTools, toolMatchesQuery, visibleServers, type EnvFilter, type FloorServerInput, type FloorToolInput, type ToolOrder } from "../floor/listing.js";
+import { type CatalogServerDoc, type CatalogSkillDoc, type CatalogToolDoc, skillMarkdown, toolsMarkdown } from "../floor/catalogDoc.js";
+import { buildFloorView, serverIdsToLoad, sortListedTools, toolMatchesQuery, visibleServers, type EnvFilter, type FloorServerInput, type FloorSkillInput, type FloorToolInput, type ToolOrder } from "../floor/listing.js";
 import { ShelfWidthStore } from "../floor/shelfWidth.js";
-import type { CachedTool, ResolvedServer } from "../types.js";
+import type { CachedTool, ResolvedServer, SkillDefinition } from "../types.js";
 
 import { TryHistoryStore } from "../try/history.js";
 import { renderFloorHtml } from "./floorHtml.js";
@@ -16,6 +16,8 @@ import { renderFloorHtml } from "./floorHtml.js";
 interface CachedServerTools {
   theme: IconTheme;
   tools: Array<{ tool: CachedTool; iconSvg?: string }>;
+  skills: SkillDefinition[];
+  skillsNote?: string;
   error?: string;
 }
 
@@ -130,8 +132,10 @@ export class XplorerFloor implements vscode.WebviewViewProvider {
     const cached = this.cache.get(server.id);
     const fresh = cached !== undefined && cached.theme === this.theme();
     let tools: FloorToolInput[] | undefined;
+    let skills: FloorSkillInput[] | undefined;
     if (server.skipReason) {
       tools = [];
+      skills = [];
     } else if (fresh) {
       tools = cached.tools.map((entry) => ({
         name: entry.tool.name,
@@ -141,6 +145,13 @@ export class XplorerFloor implements vscode.WebviewViewProvider {
         iconSvg: entry.iconSvg,
         favourite: this.favourites.has(server.id, entry.tool.name),
         used: this.history.hasUse(server.id, entry.tool.name),
+      }));
+      skills = cached.skills.map((skill) => ({
+        uri: skill.uri,
+        name: skill.name,
+        description: skill.description,
+        fileCount: skill.fileCount,
+        dynamic: skill.dynamic,
       }));
     }
     return {
@@ -152,6 +163,8 @@ export class XplorerFloor implements vscode.WebviewViewProvider {
       credentials: server.clientCredentials !== undefined,
       environment: this.environments.tag(server.id, server.name),
       tools,
+      skills,
+      skillsNote: fresh ? cached.skillsNote : undefined,
       error: fresh ? cached.error : undefined,
     };
   }
@@ -260,6 +273,16 @@ export class XplorerFloor implements vscode.WebviewViewProvider {
     }
     const serverId = field(message, "serverId");
     const toolName = field(message, "toolName");
+    if (command === "skill") {
+      const skillUri = field(message, "skillUri");
+      if (!serverId || !skillUri) {
+        return;
+      }
+      this.selectedId = serverId;
+      this.focusSearch = false;
+      await this.openSkill(serverId, skillUri);
+      return;
+    }
     if (command === "open" || command === "try") {
       if (!serverId || !toolName) {
         return;
@@ -312,25 +335,39 @@ export class XplorerFloor implements vscode.WebviewViewProvider {
       return;
     }
     try {
-      const tools = await this.catalog.toolsFor(server, this.theme());
+      const listing = await this.catalog.listingFor(server, this.theme());
       if (!current()) {
         return;
       }
-      const decorated = await Promise.all(tools.map(async (tool) => ({
+      const decorated = await Promise.all(listing.tools.map(async (tool) => ({
         tool,
         iconSvg: await readSvg(tool.iconPath),
       })));
       if (!current()) {
         return;
       }
-      this.cache.set(server.id, { theme: this.theme(), tools: decorated });
+      this.cache.set(server.id, {
+        theme: this.theme(),
+        tools: decorated,
+        skills: listing.skills,
+        skillsNote: listing.skillsNote,
+      });
     } catch (error) {
       if (!current()) {
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
-      this.cache.set(server.id, { theme: this.theme(), tools: [], error: message });
+      this.cache.set(server.id, { theme: this.theme(), tools: [], skills: [], error: message });
     }
+  }
+
+  private async openSkill(serverId: string, uri: string): Promise<void> {
+    const skill = await vscode.window.withProgress({
+      location: vscode.ProgressLocation.Notification,
+      title: "Reading the skill",
+    }, () => this.catalog.readSkill(serverId, uri));
+    const document = await vscode.workspace.openTextDocument({ language: "markdown", content: skillMarkdown(skill) });
+    await vscode.window.showTextDocument(document, { preview: true });
   }
 
   private async openCatalog(): Promise<void> {
@@ -363,13 +400,13 @@ export class XplorerFloor implements vscode.WebviewViewProvider {
       environment: environment ? this.environmentNames.label(environment) : undefined,
     };
     if (server.skipReason) {
-      return { ...base, note: server.skipReason, tools: [] };
+      return { ...base, note: server.skipReason, tools: [], skills: [] };
     }
     if (!cached) {
-      return { ...base, note: "Tools have not been read.", tools: [] };
+      return { ...base, note: "Tools have not been read.", tools: [], skills: [] };
     }
     if (cached.error) {
-      return { ...base, note: cached.error, tools: [] };
+      return { ...base, note: cached.error, tools: [], skills: [] };
     }
     const matched = cached.tools.filter((entry) => toolMatchesQuery(this.query, entry.tool, server.name, server.originLabel));
     const ordered = sortListedTools(matched.map((entry) => ({
@@ -387,7 +424,21 @@ export class XplorerFloor implements vscode.WebviewViewProvider {
       inputSchema: tool.inputSchema,
       outputSchema: tool.outputSchema,
     }));
-    return { ...base, tools };
+    const skills: CatalogSkillDoc[] = sortListedTools(cached.skills.map((skill) => ({
+      name: skill.name,
+      description: skill.description,
+      uri: skill.uri,
+      fileCount: skill.fileCount,
+      dynamic: skill.dynamic,
+      favourite: false,
+    })), this.toolOrder).map((skill) => ({
+      name: skill.name,
+      description: skill.description,
+      uri: skill.uri,
+      fileCount: skill.fileCount,
+      dynamic: skill.dynamic,
+    }));
+    return { ...base, tools, skills };
   }
 
   private async editEnvironments(): Promise<void> {

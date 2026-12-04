@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toolsMarkdown } from "../src/floor/catalogDoc.js";
+import { skillMarkdown, toolsMarkdown } from "../src/floor/catalogDoc.js";
 
 test("writes parameters and a response schema without calling the tool", () => {
   const markdown = toolsMarkdown([{
@@ -63,4 +63,39 @@ test("says when a tool declares no parameters or response schema", () => {
   assert.match(markdown, /This tool declares no parameters\./);
   assert.match(markdown, /This tool does not declare a response schema\./);
   assert.doesNotMatch(markdown, /### Ping[\s\S]*#### Response schema/);
+});
+
+test("lists a skill in the catalog without its file text", () => {
+  const markdown = toolsMarkdown([{
+    name: "docs",
+    originLabel: "Workspace",
+    tools: [],
+    skills: [{
+      name: "review",
+      description: "Review a change",
+      uri: "skill://review/SKILL.md",
+      fileCount: 1,
+      dynamic: false,
+    }],
+  }]);
+
+  assert.match(markdown, /#### Skills/);
+  assert.match(markdown, /\*\*review\*\* — Review a change `skill:\/\/review\/SKILL.md`\. 1 file\./);
+  assert.doesNotMatch(markdown, /This server reported no tools/);
+  assert.doesNotMatch(markdown, /Read the diff/);
+});
+
+test("writes a checked skill as markdown", () => {
+  const markdown = skillMarkdown({
+    name: "review",
+    description: "Review a change",
+    uri: "skill://review/SKILL.md",
+    body: "Read the diff.\n",
+    dynamic: false,
+    files: [{ uri: "skill://review/SKILL.md", size: 42 }],
+  });
+
+  assert.match(markdown, /^# review\n/);
+  assert.match(markdown, /Read the diff\./);
+  assert.match(markdown, /42 bytes/);
 });

@@ -193,6 +193,78 @@ test("used only hides tools that have not been run, and reverse flips each group
   assert.equal(empty.message, "No used tools.");
 });
 
+test("lists skills under the tools and hides them when used only is on", () => {
+  const serverWithSkills = {
+    id: "dev",
+    name: "entra-dev",
+    originLabel: "Copilot",
+    credentials: false,
+    environment: "DEV" as const,
+    tools: [{ name: "get_user", title: "Get user", favourite: false }],
+    skills: [{
+      uri: "skill://review/SKILL.md",
+      name: "review",
+      description: "Review a change",
+      fileCount: 1,
+      dynamic: false,
+    }],
+  };
+  const view = buildFloorView({
+    servers: [serverWithSkills],
+    selectedId: "dev",
+    query: "",
+    envFilter: "ALL",
+  });
+  assert.deepEqual(view.tools.map((tool) => tool.name), ["get_user"]);
+  assert.deepEqual(view.skills.map((skill) => skill.name), ["review"]);
+  assert.equal(view.skills[0]?.uri, "skill://review/SKILL.md");
+  assert.equal(view.message, undefined);
+
+  const onlySkills = buildFloorView({
+    servers: [{ ...serverWithSkills, tools: [] }],
+    selectedId: "dev",
+    query: "",
+    envFilter: "ALL",
+  });
+  assert.equal(onlySkills.message, undefined);
+  assert.deepEqual(onlySkills.skills.map((skill) => skill.name), ["review"]);
+
+  const used = buildFloorView({
+    servers: [serverWithSkills],
+    selectedId: "dev",
+    query: "",
+    envFilter: "ALL",
+    usedOnly: true,
+  });
+  assert.deepEqual(used.skills, []);
+  assert.equal(used.message, "No used tools.");
+
+  const found = buildFloorView({
+    servers: [serverWithSkills],
+    selectedId: "dev",
+    query: "skill://review",
+    envFilter: "ALL",
+  });
+  assert.deepEqual(found.skills.map((skill) => skill.name), ["review"]);
+  assert.equal(found.servers[0]?.matchCount, 1);
+
+  const html = renderFloorHtml({
+    query: "",
+    refocus: false,
+    envFilter: "ALL",
+    ...view,
+    problems: [],
+    searched: [],
+    usedOnly: false,
+    toolOrder: "asc",
+  }, "nonce", "vscode-webview:", () => "");
+  assert.match(html, /data-action="skill"/);
+  assert.match(html, /data-skill-uri="skill:\/\/review\/SKILL.md"/);
+  assert.match(html, /class="skill-mark">Skill/);
+  assert.match(html, /class="tool skill-row"/);
+  assert.doesNotMatch(html, /data-action="skill"[\s\S]*data-action="try"/);
+});
+
 test("an environment filter hides other servers and does not start a skipped server", () => {
   const view = buildFloorView({ servers, selectedId: "prod", query: "", envFilter: "DEV" });
   assert.deepEqual(view.servers.map((server) => server.id), ["dev", "held"]);

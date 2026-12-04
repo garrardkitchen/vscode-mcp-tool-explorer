@@ -40,7 +40,7 @@ npm run package
 │   │   ├── variables.ts              ${env:NAME}, ${workspaceFolder}, ${userHome}
 │   │   └── envFile.ts                envFile values, then env overrides
 │   ├── mcp/                          connect, list, call, then close
-│   │   ├── session.ts                tools/list and tools/call
+│   │   ├── session.ts                tools/list, skills/list, and tools/call
 │   │   ├── token.ts                  client-credentials token request
 │   │   ├── credentials.ts            secret-storage key and redaction
 │   │   ├── result.ts                 text, structured content, and a length cap
@@ -112,7 +112,7 @@ Node.js 20 or newer. The MCP client identity in `src/mcp/session.ts` is `{ name:
 
 Config is read from four places. A client secret comes from the config file when `oauthClientSecret` is set, including `${env:NAME}`. Otherwise it comes from VS Code secret storage, after the key icon or **Set Client Secret**. An `Authorization` header already in the config is sent as written and the client-credentials grant is not used.
 
-Selecting a server on the Xplorer page connects, reads every `tools/list` page, and closes. The client offers specification 2026-07-28. A server that does not advertise it uses the 2025 handshake. SSE stays on that handshake. A stdio check that gets no answer within 1.5 seconds is treated as a 2025 server, and that check runs in a short-lived extra process. An HTTP check waits 8 seconds. Silence on HTTP fails the connection. A search loads the other visible servers the same way. That path does not call a tool. A skipped server is shown and is not started. Try opens a new session, calls that one tool, and closes. Connecting times out after 20 seconds. The call times out after 60 seconds. A server tagged PROD asks for confirmation before the try dialog opens.
+Selecting a server on the Xplorer page connects, reads every `tools/list` page, requests `skills/list` when the server declares `io.modelcontextprotocol/skills`, and closes. Skill files are not read with that list. Opening a skill reads its `SKILL.md` and checks the size, digest, and frontmatter before the text is shown. The client offers specification 2026-07-28. A server that does not advertise it uses the 2025 handshake. SSE stays on that handshake. A stdio check that gets no answer within 1.5 seconds is treated as a 2025 server, and that check runs in a short-lived extra process. An HTTP check waits 8 seconds. Silence on HTTP fails the connection. A search loads the other visible servers the same way. That path does not call a tool. A skipped server is shown and is not started. Try opens a new session, calls that one tool, and closes. Connecting times out after 20 seconds. The call times out after 60 seconds. A server tagged PROD asks for confirmation before the try dialog opens.
 
 Saved try values and the dialog size are in VS Code global state (`mcpToolXplorer.savedTries`, `mcpToolXplorer.tryDialogSize`). A tool that has been run is recorded in `mcpToolXplorer.usedTools`, and the Xplorer page shows **Used**. Favourites are `mcpToolXplorer.favourites`. Environment overrides are `mcpToolXplorer.environments`. Environment names are `mcpToolXplorer.environmentNames`. The server list width is `mcpToolXplorer.serverListWidth`. None of these are secret storage. A client secret stays in secret storage.
 
@@ -152,7 +152,7 @@ flowchart TB
 
   subgraph WIRE["Tool call"]
     direction TB
-    LIST["Select a server<br/>tools/list, then close<br/>tools are not called"]
+    LIST["Select a server<br/>tools/list and skills/list, then close<br/>tools are not called"]
     GRANT{"How does this server connect?"}
     ISSUER["Token URL from MCP metadata,<br/>oauthExpectedIssuer, or oauthTokenUrl"]
     TOKEN["client_credentials POST<br/>then Authorization Bearer"]
@@ -218,6 +218,7 @@ A few rules that are easy to get wrong:
 - Browser OAuth is not started. `unix://` and `pipe://` are not opened.
 - Try calls the tool without listing first, so the SDK does not validate the result against a cached output schema. The raw result is what the tab shows.
 - Protocol negotiation is `versionNegotiation: { mode: "auto" }` on stdio and Streamable HTTP. Do not pin `2026-07-28` only. The servers people already configured still use the 2025 handshake.
+- `skills/list` is sent only when the server declares `io.modelcontextprotocol/skills`. A server that does not declare it is not asked. Skill files stay unread until a skill is opened.
 - The detail webview and the Xplorer page escape `<`, and they do not use inline event handlers or `style` attributes. JSON search builds matches with text nodes and `<mark>`. It does not put the query in `innerHTML`.
 
 ## Also read

@@ -7,6 +7,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Lists skills when a server declares them. They appear under **Skills**. Click a skill to read its instructions. The file is checked against the server before it is shown.
+
 ### Changed
 
 - Speaks MCP specification 2026-07-28. A server that uses the 2025 handshake still connects.

@@ -65,6 +65,28 @@ export interface CachedTool extends ToolDefinition {
   iconPath?: string;
 }
 
+/** A skill from `skills/list`. The file bytes are not read with the list. */
+export interface SkillDefinition {
+  uri: string;
+  name: string;
+  description: string;
+  /** Set when the server published a file list. */
+  fileCount?: number;
+  /** The server did not publish a file list. */
+  dynamic: boolean;
+}
+
+/** One skill after its `SKILL.md` was read and checked. */
+export interface SkillDocument {
+  uri: string;
+  name: string;
+  description: string;
+  /** Markdown after the frontmatter. */
+  body: string;
+  dynamic: boolean;
+  files: Array<{ uri: string; size: number }>;
+}
+
 export interface SchemaField {
   name: string;
   type: string;
