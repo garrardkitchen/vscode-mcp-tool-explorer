@@ -2,7 +2,7 @@
 
 ![MCP Tool Xplorer](media/logo.png)
 
-MCP Tool Xplorer lists the tools exposed by the MCP servers already configured for VS Code. The activity bar opens a page of servers and tools. Each tool shows its icon beside its name. Click a tool to open its parameters, their datatypes, and the response schema in an editor tab. Another click replaces that tab. Double-click a tool to open a tab that stays open. Try a tool to fill in its parameters in a dialog and see a colour-coded response.
+MCP Tool Xplorer lists the tools exposed by the MCP servers already configured for VS Code. It speaks MCP specification 2026-07-28. A server that uses the 2025 handshake still connects. The activity bar opens a page of servers and tools. Each tool shows its icon beside its name. Click a tool to open its parameters, their datatypes, and the response schema in an editor tab. Another click replaces that tab. Double-click a tool to open a tab that stays open. Try a tool to fill in its parameters in a dialog and see a colour-coded response.
 
 ## What you can do
 

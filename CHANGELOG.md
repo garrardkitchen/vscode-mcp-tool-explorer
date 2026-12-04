@@ -7,6 +7,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Speaks MCP specification 2026-07-28. A server that uses the 2025 handshake still connects.
+
 ## [0.1.21] - 2026-11-23
 
 ### Added
