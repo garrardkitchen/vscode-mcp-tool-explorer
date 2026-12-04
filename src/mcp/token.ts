@@ -1,7 +1,4 @@
-import {
-  discoverAuthorizationServerMetadata,
-  discoverOAuthProtectedResourceMetadata,
-} from "@modelcontextprotocol/sdk/client/auth.js";
+import { discoverAuthorizationServerMetadata, discoverOAuthProtectedResourceMetadata } from "@modelcontextprotocol/client";
 import type { ClientCredentials, ResolvedServer } from "../types.js";
 import { redactSecret, resourceParameterRejected } from "./credentials.js";
 

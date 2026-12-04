@@ -1,15 +1,14 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import { Server } from "@modelcontextprotocol/server";
 
 const mcp = new Server(
   { name: "http-fixture", version: "1.0.0" },
   { capabilities: { tools: {} } },
 );
 
-mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
+mcp.setRequestHandler('tools/list', async () => ({
   tools: [
     {
       name: "ping",
@@ -31,7 +30,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
   ],
 }));
 
-const transport = new StreamableHTTPServerTransport({
+const transport = new NodeStreamableHTTPServerTransport({
   sessionIdGenerator: () => randomUUID(),
   enableJsonResponse: true,
 });

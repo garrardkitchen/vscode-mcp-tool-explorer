@@ -1,7 +1,5 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, SdkError, SdkErrorCode, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { ResolvedServer, ToolDefinition, ToolIcon } from "../types.js";
 import { missingClientSecretMessage, redactSecret } from "./credentials.js";
 import { summarizeToolResult, type ToolCallSummary } from "./result.js";
@@ -9,6 +7,10 @@ import { accessTokenFor } from "./token.js";
 
 const CLIENT_INFO = { name: "mcp-tool-xplorer", version: "0.1.21" };
 const MAX_PAGES = 64;
+/** A silent stdio process is a server that still uses the 2025 handshake. */
+const STDIO_PROBE_MS = 1_500;
+/** HTTP silence is an outage, so the probe waits longer than the stdio check. */
+const HTTP_PROBE_MS = 8_000;
 
 /**
  * Connects, reads every tools/list page, and closes the connection.
@@ -35,7 +37,7 @@ export async function callServerTool(
   const callTimeoutMs = options?.callTimeoutMs ?? 60_000;
   return withClient(server, connectTimeoutMs, async (client) => {
     const result = await withTimeout(
-      client.callTool({ name: toolName, arguments: args }, undefined, { timeout: callTimeoutMs }),
+      client.callTool({ name: toolName, arguments: args }, { timeout: callTimeoutMs }),
       callTimeoutMs,
       `Timed out calling ${toolName} after ${callTimeoutMs}ms`,
     );
@@ -82,7 +84,7 @@ async function connect(
   captureStderr: (text: string) => void,
 ): Promise<Client> {
   if (server.transport === "stdio") {
-    const client = new Client(CLIENT_INFO);
+    const client = openClient("stdio");
     opened.push(client);
     let stderr = "";
     const transport = new StdioClientTransport({
@@ -119,13 +121,13 @@ async function withAccessToken(server: ResolvedServer): Promise<ResolvedServer> 
 function connectHttp(server: ResolvedServer, url: URL, opened: Client[]): Promise<Client> {
   const requestInit = server.headers ? { headers: server.headers } : undefined;
   if (server.transport === "sse") {
-    return connectTransport(opened, new SSEClientTransport(url, { requestInit }));
+    return connectTransport(opened, new SSEClientTransport(url, { requestInit }), "sse");
   }
 
-  return connectTransport(opened, new StreamableHTTPClientTransport(url, { requestInit }))
+  return connectTransport(opened, new StreamableHTTPClientTransport(url, { requestInit }), "http")
     .catch(async (error: unknown) => {
       try {
-        return await connectTransport(opened, new SSEClientTransport(url, { requestInit }));
+        return await connectTransport(opened, new SSEClientTransport(url, { requestInit }), "sse");
       } catch (sseError) {
         const first = error instanceof Error ? error.message : String(error);
         const second = sseError instanceof Error ? sseError.message : String(sseError);
@@ -134,38 +136,51 @@ function connectHttp(server: ResolvedServer, url: URL, opened: Client[]): Promis
     });
 }
 
-async function connectTransport(opened: Client[], transport: StdioClientTransport | StreamableHTTPClientTransport | SSEClientTransport): Promise<Client> {
-  const client = new Client(CLIENT_INFO);
+async function connectTransport(
+  opened: Client[],
+  transport: StreamableHTTPClientTransport | SSEClientTransport,
+  kind: "http" | "sse",
+): Promise<Client> {
+  const client = openClient(kind);
   opened.push(client);
   await client.connect(transport);
   return client;
 }
 
-async function listAllTools(client: Client): Promise<ToolDefinition[]> {
-  const tools: ToolDefinition[] = [];
-  const seenCursors = new Set<string>();
-  let cursor: string | undefined;
-
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const result = await client.listTools(cursor ? { cursor } : undefined);
-    for (const tool of result.tools) {
-      tools.push({
-        name: tool.name,
-        title: tool.title,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-        outputSchema: tool.outputSchema,
-        icons: tool.icons?.map(normalizeIcon),
-      });
-    }
-    if (!result.nextCursor || seenCursors.has(result.nextCursor)) {
-      return tools;
-    }
-    seenCursors.add(result.nextCursor);
-    cursor = result.nextCursor;
+/**
+ * Offers specification 2026-07-28, then uses the 2025 handshake when the server
+ * does not advertise that revision. SSE stays on the 2025 handshake.
+ */
+function openClient(kind: "stdio" | "http" | "sse"): Client {
+  if (kind === "sse") {
+    return new Client(CLIENT_INFO, { listMaxPages: MAX_PAGES });
   }
+  return new Client(CLIENT_INFO, {
+    listMaxPages: MAX_PAGES,
+    versionNegotiation: {
+      mode: "auto",
+      probe: { timeoutMs: kind === "stdio" ? STDIO_PROBE_MS : HTTP_PROBE_MS, maxRetries: 0 },
+    },
+  });
+}
 
-  throw new Error("The server returned too many tool pages.");
+async function listAllTools(client: Client): Promise<ToolDefinition[]> {
+  try {
+    const result = await client.listTools();
+    return result.tools.map((tool) => ({
+      name: tool.name,
+      title: tool.title,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      outputSchema: tool.outputSchema,
+      icons: tool.icons?.map(normalizeIcon),
+    }));
+  } catch (error) {
+    if (error instanceof SdkError && error.code === SdkErrorCode.ListPaginationExceeded) {
+      throw new Error("The server returned too many tool pages.");
+    }
+    throw error;
+  }
 }
 
 function normalizeIcon(icon: ToolIcon): ToolIcon {

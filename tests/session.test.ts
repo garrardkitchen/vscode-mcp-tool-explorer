@@ -7,9 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import { Server } from "@modelcontextprotocol/server";
 import { materializeIcon } from "../src/mcp/icons.js";
 import { callServerTool, listServerTools } from "../src/mcp/session.js";
 import type { ResolvedServer } from "../src/types.js";
@@ -52,6 +51,16 @@ test("lists every page from a stdio server without calling tools", { timeout: 20
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("lists a tool from a server that only speaks specification 2026-07-28", { timeout: 20_000 }, async () => {
+  const tools = await listServerTools(server({
+    command: process.execPath,
+    args: [path.join(here, "modern-fixture.mjs")],
+    cwd: path.resolve(here, ".."),
+  }));
+
+  assert.deepEqual(tools.map((tool) => tool.name), ["ping"]);
 });
 
 test("calls a stdio tool with the entered arguments", { timeout: 20_000 }, async () => {
@@ -227,10 +236,10 @@ function withClientCredentialsServer<T>(
   const accessToken = "fixture-access-token";
   const tokenRequests: TokenRequest[] = [];
   const mcp = new Server({ name: "oauth-fixture", version: "1.0.0" }, { capabilities: { tools: {} } });
-  mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
+  mcp.setRequestHandler('tools/list', async () => ({
     tools: [{ name: "ping", description: "oauth fixture", inputSchema: { type: "object", properties: {} } }],
   }));
-  const transport = new StreamableHTTPServerTransport({
+  const transport = new NodeStreamableHTTPServerTransport({
     sessionIdGenerator: () => randomUUID(),
     enableJsonResponse: true,
   });
@@ -282,7 +291,7 @@ async function routeOAuth(
     tokenRequests: TokenRequest[];
     rejectResource: boolean;
     echoSecret?: string;
-    mcpTransport: StreamableHTTPServerTransport;
+    mcpTransport: NodeStreamableHTTPServerTransport;
   },
 ): Promise<void> {
   const host = req.headers.host ?? "127.0.0.1";
@@ -365,10 +374,10 @@ function withIssuerBackedServer<T>(
   const accessToken = "issuer-access-token";
   const serveIssuer = options?.serveIssuer !== false;
   const mcp = new Server({ name: "issuer-fixture", version: "1.0.0" }, { capabilities: { tools: {} } });
-  mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
+  mcp.setRequestHandler('tools/list', async () => ({
     tools: [{ name: "ping", description: "issuer fixture", inputSchema: { type: "object", properties: {} } }],
   }));
-  const transport = new StreamableHTTPServerTransport({
+  const transport = new NodeStreamableHTTPServerTransport({
     sessionIdGenerator: () => randomUUID(),
     enableJsonResponse: true,
   });
