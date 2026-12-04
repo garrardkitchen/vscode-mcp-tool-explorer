@@ -15,7 +15,19 @@ export interface FloorServerInput {
   environment?: EnvironmentId;
   /** Undefined while this server's tools are still being read. */
   tools?: FloorToolInput[];
+  /** Undefined while this server is still being read. Empty when it declares no skills. */
+  skills?: FloorSkillInput[];
+  /** Why the skill list is missing or incomplete. */
+  skillsNote?: string;
   error?: string;
+}
+
+export interface FloorSkillInput {
+  uri: string;
+  name: string;
+  description: string;
+  fileCount?: number;
+  dynamic: boolean;
 }
 
 export interface FloorToolInput {
@@ -57,11 +69,27 @@ export interface FloorToolView {
   showServer: boolean;
 }
 
+export interface FloorSkillView {
+  serverId: string;
+  serverName: string;
+  originLabel: string;
+  environment?: EnvironmentId;
+  uri: string;
+  name: string;
+  description: string;
+  fileCount?: number;
+  dynamic: boolean;
+  showServer: boolean;
+}
+
 export interface FloorView {
   selectedId?: string;
   servers: FloorShelfServer[];
   favourites: FloorToolView[];
   tools: FloorToolView[];
+  skills: FloorSkillView[];
+  /** Why skills are missing or incomplete for the selected server. */
+  skillsNote?: string;
   message?: string;
   pendingNote?: string;
 }
@@ -156,7 +184,9 @@ function toShelf(
 ): FloorShelfServer {
   let matchCount: number | undefined;
   if (searching && !server.skipReason && server.tools) {
-    matchCount = server.tools.filter((tool) => toolMatchesQuery(query, tool, server.name, server.originLabel) && (!usedOnly || tool.used === true)).length;
+    const toolCount = server.tools.filter((tool) => toolMatchesQuery(query, tool, server.name, server.originLabel) && (!usedOnly || tool.used === true)).length;
+    const skillCount = usedOnly ? 0 : (server.skills ?? []).filter((skill) => skillMatchesQuery(query, skill, server.name, server.originLabel)).length;
+    matchCount = toolCount + skillCount;
   }
   return {
     id: server.id,
@@ -177,31 +207,30 @@ function toolsForSelected(
   filter: EnvFilter,
   usedOnly: boolean,
   toolOrder: ToolOrder,
-): Pick<FloorView, "favourites" | "tools" | "message" | "pendingNote"> {
+): Pick<FloorView, "favourites" | "tools" | "skills" | "skillsNote" | "message" | "pendingNote"> {
   const current = visible.find((server) => server.id === selectedId);
   if (!current) {
     const message = filter === "ALL" ? "No MCP servers found." : "No servers in this environment.";
-    return { favourites: [], tools: [], message };
+    return { favourites: [], tools: [], skills: [], message };
   }
   if (current.skipReason) {
-    return { favourites: [], tools: [], message: current.skipReason };
+    return { favourites: [], tools: [], skills: [], message: current.skipReason };
   }
   if (current.error) {
-    return { favourites: [], tools: [], message: current.error };
+    return { favourites: [], tools: [], skills: [], message: current.error };
   }
   if (!current.tools) {
-    return { favourites: [], tools: [], message: "Loading tools…", pendingNote: undefined };
-  }
-  if (current.tools.length === 0) {
-    return { favourites: [], tools: [], message: "This server reported no tools." };
+    return { favourites: [], tools: [], skills: [], message: "Loading…", pendingNote: undefined };
   }
   const rows = current.tools.map((tool) => toRow(current, tool, false));
   const shown = usedOnly ? rows.filter((row) => row.used) : rows;
-  if (shown.length === 0) {
-    return { favourites: [], tools: [], message: "No used tools." };
+  const skills = usedOnly ? [] : sortSkills(current, false, toolOrder);
+  if (shown.length === 0 && skills.length === 0) {
+    const message = current.tools.length === 0 ? "This server reported no tools." : "No used tools.";
+    return { favourites: [], tools: [], skills: [], message, skillsNote: current.skillsNote };
   }
   const split = splitFavourites(shown, toolOrder);
-  return { favourites: split.favourites, tools: split.others };
+  return { favourites: split.favourites, tools: split.others, skills, skillsNote: current.skillsNote };
 }
 
 function toolsForSearch(
@@ -209,8 +238,9 @@ function toolsForSearch(
   query: string,
   usedOnly: boolean,
   toolOrder: ToolOrder,
-): Pick<FloorView, "favourites" | "tools" | "message" | "pendingNote"> {
+): Pick<FloorView, "favourites" | "tools" | "skills" | "message" | "pendingNote"> {
   const rows: FloorToolView[] = [];
+  const skills: FloorSkillView[] = [];
   let pending = false;
   for (const server of visible) {
     if (server.skipReason) {
@@ -228,16 +258,24 @@ function toolsForSearch(
         rows.push(toRow(server, tool, true));
       }
     }
+    if (!usedOnly) {
+      for (const skill of server.skills ?? []) {
+        if (skillMatchesQuery(query, skill, server.name, server.originLabel)) {
+          skills.push(toSkillRow(server, skill, true));
+        }
+      }
+    }
   }
   const shown = usedOnly ? rows.filter((row) => row.used) : rows;
   const split = splitFavourites(shown, toolOrder);
+  const orderedSkills = sortSkillRows(skills, toolOrder);
   const pendingNote = pending ? "Still checking the other servers." : undefined;
   const failed = visible.find((server) => server.error)?.error;
   let message: string | undefined;
-  if (shown.length === 0 && !pending) {
+  if (shown.length === 0 && orderedSkills.length === 0 && !pending) {
     message = rows.length > 0 && usedOnly ? "No used tools." : (failed ?? "No tools match.");
   }
-  return { favourites: split.favourites, tools: split.others, message, pendingNote };
+  return { favourites: split.favourites, tools: split.others, skills: orderedSkills, message, pendingNote };
 }
 
 function toRow(server: FloorServerInput, tool: FloorToolInput, showServer: boolean): FloorToolView {
@@ -253,6 +291,44 @@ function toRow(server: FloorServerInput, tool: FloorToolInput, showServer: boole
     iconSvg: tool.iconSvg,
     favourite: tool.favourite,
     used: tool.used === true,
+    showServer,
+  };
+}
+
+function skillMatchesQuery(
+  query: string,
+  skill: FloorSkillInput,
+  serverName: string,
+  originLabel: string,
+): boolean {
+  return toolMatchesQuery(
+    query,
+    { name: skill.name, description: `${skill.description}\n${skill.uri}` },
+    serverName,
+    originLabel,
+  );
+}
+
+function sortSkills(server: FloorServerInput, showServer: boolean, order: ToolOrder): FloorSkillView[] {
+  return sortSkillRows((server.skills ?? []).map((skill) => toSkillRow(server, skill, showServer)), order);
+}
+
+function sortSkillRows(rows: FloorSkillView[], order: ToolOrder): FloorSkillView[] {
+  const direction = order === "desc" ? -1 : 1;
+  return [...rows].sort((left, right) => direction * compareTools(left, right));
+}
+
+function toSkillRow(server: FloorServerInput, skill: FloorSkillInput, showServer: boolean): FloorSkillView {
+  return {
+    serverId: server.id,
+    serverName: server.name,
+    originLabel: server.originLabel,
+    environment: server.environment,
+    uri: skill.uri,
+    name: skill.name,
+    description: skill.description,
+    fileCount: skill.fileCount,
+    dynamic: skill.dynamic,
     showServer,
   };
 }

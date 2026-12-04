@@ -1,5 +1,5 @@
 import { defaultEnvironmentOptions, ENVIRONMENT_BADGE_CSS, environmentClass, environmentLabel, type EnvironmentOption } from "../floor/environmentNames.js";
-import type { EnvFilter, FloorShelfServer, FloorToolView, FloorView, ToolOrder } from "../floor/listing.js";
+import type { EnvFilter, FloorShelfServer, FloorSkillView, FloorToolView, FloorView, ToolOrder } from "../floor/listing.js";
 import { readShelfWidth, SHELF_DEFAULT_PX, SHELF_MAX_PX, SHELF_MIN_PX, SHELF_TOOLS_MIN_PX } from "../floor/shelfWidth.js";
 import { escapeHtml } from "./html.js";
 import { inlineToolSvg } from "./svg.js";
@@ -57,6 +57,7 @@ const FLOOR_SCRIPT = `
         command: action,
         serverId: serverId,
         toolName: toolName,
+        skillUri: node.dataset.skillUri || "",
         filter: node.dataset.env || "",
         order: node.dataset.order || "",
       });
@@ -304,18 +305,20 @@ export function renderFloorHtml(
     }
     .tool-copy { min-width: 0; display: flex; flex-direction: column; }
     .tool-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-    .used {
+    .used, .skill-mark {
       flex: none;
       font-size: 0.68em;
       font-weight: 700;
       letter-spacing: 0.04em;
       text-transform: uppercase;
       color: #14181c;
-      background: #E39A3C;
       border: none;
       border-radius: 999px;
       padding: 1px 6px;
     }
+    .used { background: #E39A3C; }
+    .skill-mark { background: #3ee0d2; }
+    .tool.skill-row { grid-template-columns: 16px minmax(0, 1fr); }
     .tool-bar {
       position: sticky;
       top: 0;
@@ -415,10 +418,13 @@ function serverRow(server: FloorShelfServer, options: readonly EnvironmentOption
 }
 
 function work(model: FloorHtmlModel, iconUri: (filePath: string) => string, options: readonly EnvironmentOption[]): string {
-  const groups = `${toolGroup(model.favourites, "Favourites", iconUri, options)}${model.favourites.length > 0 && model.tools.length > 0 ? `<hr class="rule" />` : ""}${toolGroup(model.tools, "", iconUri, options)}`;
+  const toolGroups = `${toolGroup(model.favourites, "Favourites", iconUri, options)}${model.favourites.length > 0 && model.tools.length > 0 ? `<hr class="rule" />` : ""}${toolGroup(model.tools, "", iconUri, options)}`;
+  const hasTools = model.favourites.length > 0 || model.tools.length > 0;
+  const skills = skillGroup(model.skills, hasTools, options);
   const message = model.message ? `<p class="empty">${escapeHtml(model.message)}</p>` : "";
+  const note = model.skillsNote ? `<p class="pending">${escapeHtml(model.skillsNote)}</p>` : "";
   const pending = model.pendingNote ? `<p class="pending">${escapeHtml(model.pendingNote)}</p>` : "";
-  return `${toolBar(model)}${groups}${message}${pending}`;
+  return `${toolBar(model)}${toolGroups}${skills}${message}${note}${pending}`;
 }
 
 function toolBar(model: FloorHtmlModel): string {
@@ -459,6 +465,41 @@ function toolRow(tool: FloorToolView, iconUri: (filePath: string) => string, opt
     <button type="button" class="hex-fav${on}" data-action="favourite" data-server-id="${escapeHtml(tool.serverId)}" data-tool-name="${escapeHtml(tool.name)}" aria-pressed="${pressed}" aria-label="${label}" title="${label}">${HEX}</button>
     <button type="button" class="try" data-action="try" data-server-id="${escapeHtml(tool.serverId)}" data-tool-name="${escapeHtml(tool.name)}" aria-label="Try ${escapeHtml(tool.title)}">Try</button>
   </div>`;
+}
+
+function skillGroup(skills: readonly FloorSkillView[] | undefined, afterTools: boolean, options: readonly EnvironmentOption[]): string {
+  if (!skills || skills.length === 0) {
+    return "";
+  }
+  const rule = afterTools ? `<hr class="rule" />` : "";
+  return `${rule}<div class="group">Skills</div>${skills.map((skill) => skillRow(skill, options)).join("")}`;
+}
+
+function skillRow(skill: FloorSkillView, options: readonly EnvironmentOption[]): string {
+  const meta = skill.showServer
+    ? `<span class="tool-meta">${escapeHtml(skill.serverName)}${skill.environment ? ` · ${escapeHtml(environmentLabel(skill.environment, options))}` : ""} · ${escapeHtml(skill.originLabel)}</span>`
+    : "";
+  const description = skill.description ? `<span class="tool-desc">${escapeHtml(skill.description)}</span>` : "";
+  const files = `<span class="tool-meta">${escapeHtml(skillFilesLabel(skill))}</span>`;
+  return `<div class="tool skill-row" role="button" tabindex="0" data-action="skill" data-server-id="${escapeHtml(skill.serverId)}" data-skill-uri="${escapeHtml(skill.uri)}">
+    <span class="tool-icon" aria-hidden="true"></span>
+    <span class="tool-copy">
+      <span class="tool-title-line"><span class="tool-title">${escapeHtml(skill.name)}</span><span class="skill-mark">Skill</span></span>
+      ${meta}
+      ${description}
+      ${files}
+    </span>
+  </div>`;
+}
+
+function skillFilesLabel(skill: FloorSkillView): string {
+  if (skill.dynamic) {
+    return "Generated files";
+  }
+  if (skill.fileCount === 1) {
+    return "1 file";
+  }
+  return `${skill.fileCount ?? 0} files`;
 }
 
 function iconMarkup(tool: FloorToolView, iconUri: (filePath: string) => string): string {

@@ -1,7 +1,7 @@
 {
   "name": "mcp-tool-xplorer",
   "displayName": "MCP Tool Xplorer",
-  "description": "Browse MCP servers and their tools, favourite and search them, tag DEV, TEST, or PROD, inspect schemas, try a tool, and read a colour-coded response.",
+  "description": "Browse MCP servers, their tools, and their skills, favourite and search them, tag DEV, TEST, or PROD, inspect schemas, try a tool, and read a colour-coded response.",
   "version": "0.1.21",
   "publisher": "Garrard",
   "icon": "media/icon.png",

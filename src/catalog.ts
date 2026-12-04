@@ -3,22 +3,23 @@ import { loadConfigs, type LoadedConfig } from "./config/load.js";
 import type { WorkspaceFolder } from "./config/origins.js";
 import { missingClientSecretMessage } from "./mcp/credentials.js";
 import { chooseIcon, materializeIcon } from "./mcp/icons.js";
-import { callServerTool, listServerTools } from "./mcp/session.js";
+import { callServerTool, listServerInventory, readServerSkill, type ServerInventory } from "./mcp/session.js";
 import type { ToolCallSummary } from "./mcp/result.js";
-import type { CachedTool, ResolvedServer, ToolDefinition } from "./types.js";
+import type { CachedTool, ResolvedServer, SkillDefinition, SkillDocument, ToolDefinition } from "./types.js";
 
 export type IconTheme = "light" | "dark";
 
 /**
- * Reads MCP config files and caches each server's tool list.
- * A tools/list connection closes after the list is read.
+ * Reads MCP config files and caches each server's tools and skills.
+ * A list connection closes after tools/list and, when declared, skills/list.
  * Tools are called only when the user chooses Try.
+ * Skill files are read only when a skill is opened.
  */
 export class ServerCatalog {
   private generation = 0;
   private discovery: LoadedConfig | undefined;
-  private tools = new Map<string, ToolDefinition[]>();
-  private inflight = new Map<string, Promise<ToolDefinition[]>>();
+  private lists = new Map<string, ServerInventory>();
+  private inflight = new Map<string, Promise<ServerInventory>>();
   private iconFiles = new Map<string, Promise<string | undefined>>();
 
   constructor(
@@ -37,7 +38,7 @@ export class ServerCatalog {
   refresh(): void {
     this.generation += 1;
     this.discovery = undefined;
-    this.tools.clear();
+    this.lists.clear();
     this.inflight.clear();
   }
 
@@ -59,10 +60,34 @@ export class ServerCatalog {
   }
 
   async toolsFor(server: ResolvedServer, theme: IconTheme): Promise<CachedTool[]> {
-    const definitions = await this.definitionsFor(server);
-    const tools = await Promise.all(definitions.map((tool) => this.decorate(tool, theme)));
+    const listing = await this.listingFor(server, theme);
+    return listing.tools;
+  }
+
+  /** Tools and skills from one connection. Skill files are not read. */
+  async listingFor(server: ResolvedServer, theme: IconTheme): Promise<{
+    tools: CachedTool[];
+    skills: SkillDefinition[];
+    skillsNote?: string;
+  }> {
+    const inventory = await this.inventoryFor(server);
+    const tools = await Promise.all(inventory.tools.map((tool) => this.decorate(tool, theme)));
     tools.sort(compareTools);
-    return tools;
+    const skills = [...inventory.skills].sort(compareTools);
+    return { tools, skills, skillsNote: inventory.skillsNote };
+  }
+
+  /** Reads one skill's SKILL.md on a fresh connection and checks it before returning. */
+  async readSkill(serverId: string, uri: string): Promise<SkillDocument> {
+    const server = this.server(serverId);
+    if (!server) {
+      throw new Error("The server is no longer in the configuration.");
+    }
+    if (server.skipReason) {
+      throw new Error(server.skipReason);
+    }
+    const connected = await this.withClientSecret(server);
+    return readServerSkill(connected, uri);
   }
 
   /**
@@ -94,8 +119,8 @@ export class ServerCatalog {
     return tools.find((tool) => tool.name === toolName);
   }
 
-  private async definitionsFor(server: ResolvedServer): Promise<ToolDefinition[]> {
-    const cached = this.tools.get(server.id);
+  private async inventoryFor(server: ResolvedServer): Promise<ServerInventory> {
+    const cached = this.lists.get(server.id);
     if (cached) {
       return cached;
     }
@@ -105,11 +130,11 @@ export class ServerCatalog {
     }
 
     const generation = this.generation;
-    const load = this.withClientSecret(server).then((connected) => listServerTools(connected)).then((tools) => {
+    const load = this.withClientSecret(server).then((connected) => listServerInventory(connected)).then((inventory) => {
       if (generation === this.generation) {
-        this.tools.set(server.id, tools);
+        this.lists.set(server.id, inventory);
       }
-      return tools;
+      return inventory;
     }).finally(() => {
       if (this.inflight.get(server.id) === load) {
         this.inflight.delete(server.id);

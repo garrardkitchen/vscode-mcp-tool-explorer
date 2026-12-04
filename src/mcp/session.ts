@@ -1,6 +1,7 @@
 import { Client, SdkError, SdkErrorCode, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { SkillsClient, type Skill } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import type { ResolvedServer, ToolDefinition, ToolIcon } from "../types.js";
+import type { ResolvedServer, SkillDefinition, SkillDocument, ToolDefinition, ToolIcon } from "../types.js";
 import { missingClientSecretMessage, redactSecret } from "./credentials.js";
 import { summarizeToolResult, type ToolCallSummary } from "./result.js";
 import { accessTokenFor } from "./token.js";
@@ -12,13 +13,41 @@ const STDIO_PROBE_MS = 1_500;
 /** HTTP silence is an outage, so the probe waits longer than the stdio check. */
 const HTTP_PROBE_MS = 8_000;
 
+export interface ServerInventory {
+  tools: ToolDefinition[];
+  skills: SkillDefinition[];
+  /** Why the skill list is missing or incomplete. Tools are still returned. */
+  skillsNote?: string;
+}
+
+/**
+ * Connects, reads every tools/list page and, when the server declares skills,
+ * every skills/list page, then closes the connection.
+ * A stdio server is a child process and is stopped before this returns.
+ * Skill files are not read here.
+ */
+export async function listServerInventory(server: ResolvedServer, timeoutMs = 20_000): Promise<ServerInventory> {
+  return withClient(server, timeoutMs, (client) =>
+    withTimeout(listInventory(client, server), timeoutMs, `Timed out listing tools and skills after ${timeoutMs}ms`),
+  );
+}
+
 /**
  * Connects, reads every tools/list page, and closes the connection.
  * A stdio server is a child process and is stopped before this returns.
  */
 export async function listServerTools(server: ResolvedServer, timeoutMs = 20_000): Promise<ToolDefinition[]> {
+  const inventory = await listServerInventory(server, timeoutMs);
+  return inventory.tools;
+}
+
+/**
+ * Connects, reads one skill's SKILL.md, checks it against the server, and closes.
+ * The bytes are not requested until this is called.
+ */
+export async function readServerSkill(server: ResolvedServer, uri: string, timeoutMs = 20_000): Promise<SkillDocument> {
   return withClient(server, timeoutMs, (client) =>
-    withTimeout(listAllTools(client), timeoutMs, `Timed out listing tools after ${timeoutMs}ms`),
+    withTimeout(readSkill(client, uri, timeoutMs), timeoutMs, `Timed out reading the skill after ${timeoutMs}ms`),
   );
 }
 
@@ -162,6 +191,76 @@ function openClient(kind: "stdio" | "http" | "sse"): Client {
       probe: { timeoutMs: kind === "stdio" ? STDIO_PROBE_MS : HTTP_PROBE_MS, maxRetries: 0 },
     },
   });
+}
+
+async function listInventory(client: Client, server: ResolvedServer): Promise<ServerInventory> {
+  const tools = await listAllTools(client);
+  try {
+    return { tools, ...await listAllSkills(client) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      tools,
+      skills: [],
+      skillsNote: redactSecret(message, server.clientCredentials?.clientSecret),
+    };
+  }
+}
+
+/**
+ * Sends skills/list only after the server declares the skills extension.
+ * A server without that declaration is left alone, and its log stays on tools/list.
+ */
+async function listAllSkills(client: Client): Promise<Pick<ServerInventory, "skills" | "skillsNote">> {
+  const reader = new SkillsClient(client, { skipInvalid: true });
+  if (!reader.supported) {
+    return { skills: [] };
+  }
+  try {
+    const result = await reader.list();
+    const refused = result.invalid.length;
+    return {
+      skills: result.skills.map(toSkillDefinition),
+      skillsNote: refused === 0
+        ? undefined
+        : refused === 1
+          ? "The server returned a skill that could not be listed."
+          : `The server returned ${refused} skills that could not be listed.`,
+    };
+  } catch (error) {
+    if (error instanceof SdkError && error.code === SdkErrorCode.ListPaginationExceeded) {
+      return { skills: [], skillsNote: "The server returned too many skill pages." };
+    }
+    throw error;
+  }
+}
+
+function toSkillDefinition(skill: Skill): SkillDefinition {
+  const dynamic = skill.resources === "dynamic";
+  return {
+    uri: skill.uri,
+    name: skill.frontmatter.name,
+    description: skill.frontmatter.description,
+    dynamic,
+    fileCount: dynamic ? undefined : skill.resources.length,
+  };
+}
+
+async function readSkill(client: Client, uri: string, timeoutMs: number): Promise<SkillDocument> {
+  const reader = new SkillsClient(client);
+  const options = { timeout: timeoutMs };
+  const { skill } = await reader.get(uri, options);
+  const file = await reader.read(skill, undefined, options);
+  const resources = skill.resources;
+  const dynamic = resources === "dynamic";
+  return {
+    uri: skill.uri,
+    name: skill.frontmatter.name,
+    description: skill.frontmatter.description,
+    body: file.body ?? "",
+    dynamic,
+    files: dynamic ? [] : resources.map((entry) => ({ uri: entry.uri, size: entry.size })),
+  };
 }
 
 async function listAllTools(client: Client): Promise<ToolDefinition[]> {
