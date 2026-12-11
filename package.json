@@ -12,7 +12,7 @@
   },
   "engines": {
     "vscode": "^1.95.0",
-    "node": ">=20"
+    "node": ">=22"
   },
   "categories": [
     "Other"
@@ -118,6 +118,7 @@
   "overrides": {
     "cross-spawn": "7.1.1",
     "minimatch": "11.0.10",
-    "glob": "14.0.6"
+    "glob": "14.0.6",
+    "css-what@6.2.2": "8.1.0"
   }
 }
